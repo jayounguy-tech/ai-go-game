@@ -1,0 +1,2136 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI 圍棋小大師 - 9路與13路 MCTS 對局</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- FontAwesome Icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- Google Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Zen+Maru+Gothic:wght@500;700;900&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Zen Maru Gothic', sans-serif, system-ui;
+            background-color: #f7f3eb;
+        }
+        
+        .goban-container {
+            background: linear-gradient(135deg, #e6c594 0%, #d4aa6d 100%);
+            box-shadow: 0 12px 28px rgba(90, 60, 20, 0.25), inset 0 2px 4px rgba(255, 255, 255, 0.4);
+            border: 4px solid #b88646;
+        }
+
+        .stone-black {
+            background: radial-gradient(circle at 35% 35%, #555 0%, #111 70%, #000 100%);
+            box-shadow: 2px 4px 8px rgba(0, 0, 0, 0.4), inset -1px -1px 2px rgba(255, 255, 255, 0.2);
+        }
+
+        .stone-white {
+            background: radial-gradient(circle at 35% 35%, #ffffff 0%, #e8e8e8 70%, #ccc 100%);
+            box-shadow: 2px 4px 8px rgba(0, 0, 0, 0.25), inset -1px -1px 2px rgba(255, 255, 255, 0.9);
+        }
+
+        @keyframes subtle-bounce {
+            0%, 100% { transform: translateY(0); }
+            50% { transform: translateY(-4px); }
+        }
+        .bounce-avatar {
+            animation: subtle-bounce 2s infinite ease-in-out;
+        }
+
+        /* 3D Coin Flip Animation */
+        @keyframes spin-coin {
+            0% { transform: rotateY(0deg) scale(1); }
+            50% { transform: rotateY(900deg) scale(1.25); }
+            100% { transform: rotateY(1800deg) scale(1); }
+        }
+        .animate-coin {
+            animation: spin-coin 1.2s cubic-bezier(0.25, 1, 0.5, 1) forwards;
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col justify-between text-slate-800 antialiased selection:bg-amber-200">
+
+    <!-- Header Controls -->
+    <header class="w-full bg-amber-900 text-amber-50 px-4 py-3 shadow-md border-b-4 border-amber-950 sticky top-0 z-20">
+        <div class="max-w-4xl mx-auto flex flex-wrap justify-between items-center gap-2">
+            <div class="flex items-center gap-2">
+                <span class="text-2xl">🐱</span>
+                <h1 class="text-xl md:text-2xl font-black tracking-wider">AI 圍棋小大師</h1>
+                <span class="text-xs bg-amber-700 text-amber-100 px-2 py-0.5 rounded-full font-bold">練習版</span>
+            </div>
+
+            <!-- Settings Switchers -->
+            <div class="flex items-center gap-3 text-sm">
+                <!-- Board Size Selector (9x9 & 13x13) -->
+                <div class="flex bg-amber-950 p-1 rounded-lg gap-0.5">
+                    <button id="btn-size-9" onclick="setBoardSize(9)" class="px-3 py-1 rounded-md text-xs font-bold transition-all bg-amber-500 text-amber-950 shadow">
+                        9路
+                    </button>
+                    <button id="btn-size-13" onclick="setBoardSize(13)" class="px-3 py-1 rounded-md text-xs font-bold transition-all text-amber-200 hover:text-white">
+                        13路
+                    </button>
+                </div>
+
+                <!-- Sound Switch -->
+                <button id="btn-sound" onclick="toggleSound()" class="w-9 h-9 rounded-full bg-amber-800 hover:bg-amber-700 text-amber-200 flex items-center justify-center transition" title="聲音開關">
+                    <i id="icon-sound" class="fa-solid fa-volume-high"></i>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- Main Game Section -->
+    <main class="flex-grow max-w-4xl w-full mx-auto p-4 flex flex-col items-center justify-center gap-4">
+
+        <!-- Players Status Cards -->
+        <div class="w-full max-w-md grid grid-cols-2 gap-3">
+            <!-- Human Player Card -->
+            <div id="card-player" class="bg-white p-3 rounded-2xl shadow-sm border-2 border-amber-500 flex items-center gap-3 transition-all relative overflow-hidden">
+                <div class="relative">
+                    <div class="w-10 h-10 rounded-full bg-amber-100 flex items-center justify-center text-xl shadow-inner">
+                        🧑‍🎓
+                    </div>
+                    <span id="badge-player-stone" class="absolute -bottom-1 -right-1 w-5 h-5 rounded-full stone-black flex items-center justify-center text-[10px] text-white font-bold border border-amber-300">黑</span>
+                </div>
+                <div class="flex-grow">
+                    <div class="flex justify-between items-center">
+                        <span id="player-title" class="font-bold text-xs text-slate-800">玩家 (執黑先手)</span>
+                        <span id="turn-badge-player" class="text-[10px] bg-amber-500 text-white font-bold px-1.5 py-0.5 rounded-full">思考中</span>
+                    </div>
+                    <div class="text-xs text-slate-500 mt-0.5">
+                        提子: <span id="captured-by-player" class="font-bold text-amber-700">0</span> 子
+                    </div>
+                </div>
+            </div>
+
+            <!-- AI Opponent Card -->
+            <div id="card-ai" class="bg-white p-3 rounded-2xl shadow-sm border-2 border-slate-200 flex items-center gap-3 transition-all opacity-75 relative overflow-hidden">
+                <div class="relative">
+                    <div id="ai-avatar" class="w-10 h-10 rounded-full bg-indigo-100 flex items-center justify-center text-xl shadow-inner bounce-avatar">
+                        🐱
+                    </div>
+                    <span id="badge-ai-stone" class="absolute -bottom-1 -right-1 w-5 h-5 rounded-full stone-white flex items-center justify-center text-[10px] text-slate-800 font-bold border border-slate-300">白</span>
+                </div>
+                <div class="flex-grow">
+                    <div class="flex justify-between items-center">
+                        <span id="ai-title" class="font-bold text-xs text-slate-800">小貓 AI (執白後手)</span>
+                        <span id="turn-badge-ai" class="hidden text-[10px] bg-indigo-500 text-white font-bold px-1.5 py-0.5 rounded-full">思考中</span>
+                    </div>
+                    <div class="text-xs text-slate-500 mt-0.5">
+                        提子: <span id="captured-by-ai" class="font-bold text-indigo-700">0</span> 子
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Difficulty Selection Bar -->
+        <div class="w-full max-w-md flex items-center justify-between bg-amber-100/80 px-4 py-2 rounded-xl border border-amber-200 text-xs">
+            <span class="font-bold text-amber-900"><i class="fa-solid fa-robot mr-1"></i>AI 難度：</span>
+            <div class="flex gap-1">
+                <button id="diff-easy" onclick="setDifficulty('easy')" class="px-2.5 py-1 rounded-lg font-bold bg-amber-500 text-white shadow-sm transition">
+                    🌱 輕鬆
+                </button>
+                <button id="diff-medium" onclick="setDifficulty('medium')" class="px-2.5 py-1 rounded-lg font-bold bg-white text-slate-600 hover:bg-amber-200 transition">
+                    🦊 挑戰
+                </button>
+                <button id="diff-hard" onclick="setDifficulty('hard')" class="px-2.5 py-1 rounded-lg font-bold bg-white text-slate-600 hover:bg-amber-200 transition">
+                    🐲 宗師
+                </button>
+            </div>
+        </div>
+
+        <!-- Go Board Display -->
+        <div class="relative w-full max-w-md aspect-square flex items-center justify-center p-2">
+            <div id="board-container" class="goban-container w-full h-full rounded-2xl relative p-4 cursor-pointer select-none">
+                <!-- SVG Board Grid & Stones rendered dynamically via JS -->
+                <svg id="goban-svg" class="w-full h-full overflow-visible"></svg>
+            </div>
+        </div>
+
+        <!-- Status & Messages Banner -->
+        <div id="game-status" class="text-xs font-bold text-amber-800 bg-amber-200/60 px-4 py-1.5 rounded-full text-center max-w-md w-full border border-amber-300">
+            輪到你落子（黑棋先行）
+        </div>
+
+        <!-- Action Control Buttons -->
+        <div class="w-full max-w-md grid grid-cols-5 gap-1.5">
+            <button onclick="undoMove()" class="bg-white hover:bg-amber-50 text-slate-700 border border-slate-300 font-bold py-2 rounded-xl text-xs flex flex-col items-center gap-1 shadow-sm active:scale-95 transition">
+                <i class="fa-solid fa-rotate-left text-amber-600 text-xs"></i> 悔棋
+            </button>
+            <button onclick="getAIHint()" class="bg-white hover:bg-amber-50 text-slate-700 border border-slate-300 font-bold py-2 rounded-xl text-xs flex flex-col items-center gap-1 shadow-sm active:scale-95 transition">
+                <i class="fa-solid fa-lightbulb text-amber-500 text-xs"></i> 提示
+            </button>
+            <button onclick="passTurn()" class="bg-white hover:bg-amber-50 text-slate-700 border border-slate-300 font-bold py-2 rounded-xl text-xs flex flex-col items-center gap-1 shadow-sm active:scale-95 transition">
+                <i class="fa-solid fa-hand text-indigo-500 text-xs"></i> 停一手
+            </button>
+            <button onclick="finishGame('manual')" class="bg-amber-500 hover:bg-amber-600 text-white font-bold py-2 rounded-xl text-xs flex flex-col items-center gap-1 shadow-md active:scale-95 transition">
+                <i class="fa-solid fa-calculator text-amber-100 text-xs"></i> 點目結算
+            </button>
+            <button onclick="resignGame()" class="bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-300 font-bold py-2 rounded-xl text-xs flex flex-col items-center gap-1 shadow-sm active:scale-95 transition">
+                <i class="fa-solid fa-flag text-rose-500 text-xs"></i> 認輸
+            </button>
+        </div>
+    </main>
+
+    <!-- Footer -->
+    <footer class="text-center py-3 text-xs text-slate-400 bg-slate-900 text-slate-300 border-t border-slate-800 flex justify-between items-center px-4 max-w-4xl mx-auto w-full">
+        <span>AI 圍棋練習場 &bull; 9路 / 13路 MCTS 引擎</span>
+        <button onclick="confirmRestart()" class="text-amber-400 hover:underline text-xs flex items-center gap-1">
+            <i class="fa-solid fa-arrow-rotate-right"></i> 重開局猜先
+        </button>
+    </footer>
+
+    <!-- Coin Flip Toss Modal -->
+    <div id="modal-coin" class="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 hidden">
+        <div class="bg-white rounded-3xl p-6 max-w-sm w-full text-center shadow-2xl border-4 border-amber-300 flex flex-col items-center">
+            <h3 class="text-xl font-black text-slate-800 mb-1">🪙 擲硬幣猜先</h3>
+            <p class="text-xs text-slate-500 mb-2">正面：玩家執黑（先手） | 反面：AI 執黑（先手）</p>
+            
+            <div class="w-24 h-24 my-3 flex items-center justify-center">
+                <div id="coin-element" class="w-20 h-20 rounded-full bg-gradient-to-tr from-amber-400 via-amber-200 to-yellow-400 border-4 border-amber-500 shadow-xl flex items-center justify-center text-4xl select-none">
+                    🪙
+                </div>
+            </div>
+
+            <div id="coin-result-text" class="text-sm font-bold text-amber-900 h-6 my-1">正在擲硬幣中...</div>
+
+            <button id="btn-close-coin" onclick="closeCoinModal()" class="w-full bg-amber-500 hover:bg-amber-600 text-white font-bold py-2.5 rounded-xl text-xs shadow-md transition mt-3 hidden">
+                進入對局
+            </button>
+        </div>
+    </div>
+
+    <!-- Game Result Modal -->
+    <div id="modal-result" class="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 hidden">
+        <div class="bg-white rounded-3xl p-6 max-w-sm w-full text-center shadow-2xl border-4 border-amber-300 relative">
+            <div id="modal-icon" class="text-5xl mb-2">🎉</div>
+            <h2 id="modal-title" class="text-2xl font-black text-slate-800 mb-1">對局結束</h2>
+            <p id="modal-subtitle" class="text-xs text-slate-500 mb-4">輸贏判定與數目結果</p>
+
+            <!-- Score Summary Card -->
+            <div class="bg-amber-50 rounded-2xl p-4 border border-amber-200 mb-5 space-y-2 text-xs">
+                <div class="flex justify-between items-center py-1 border-b border-amber-200/60">
+                    <span class="font-bold text-slate-700">🧑‍🎓 玩家 (黑棋)</span>
+                    <span id="score-player-detail" class="font-bold text-amber-800">0 地 + 0 提子 = 0 目</span>
+                </div>
+                <div class="flex justify-between items-center py-1">
+                    <span class="font-bold text-slate-700">🐱 AI (白棋, 貼 0.5)</span>
+                    <span id="score-ai-detail" class="font-bold text-indigo-800">0 地 + 0 提子 + 0.5 = 0.5 目</span>
+                </div>
+                <div class="pt-2 border-t border-amber-300 flex justify-between items-center text-sm font-black">
+                    <span class="text-slate-800">判定勝負：</span>
+                    <span id="score-winner-text" class="text-amber-600">黑棋獲勝</span>
+                </div>
+            </div>
+
+            <!-- Buttons -->
+            <div class="flex gap-2">
+                <button onclick="closeResultModal()" class="flex-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold py-2.5 rounded-xl text-xs transition">
+                    查看局勢
+                </button>
+                <button onclick="restartGame(); closeResultModal();" class="flex-1 bg-amber-500 hover:bg-amber-600 text-white font-bold py-2.5 rounded-xl text-xs shadow-md transition">
+                    再玩一局
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- JavaScript Logic Section -->
+    <script>
+        class CuteAudioEngine {
+            constructor() {
+                this.ctx = null;
+                this.muted = false;
+            }
+
+            init() {
+                if (!this.ctx) {
+                    const AudioContext = window.AudioContext || window.webkitAudioContext;
+                    this.ctx = new AudioContext();
+                }
+                if (this.ctx.state === 'suspended') {
+                    this.ctx.resume();
+                }
+            }
+
+            playPop() {
+                if (this.muted) return;
+                this.init();
+                const now = this.ctx.currentTime;
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(600, now);
+                osc.frequency.exponentialRampToValueAtTime(150, now + 0.08);
+
+                gain.gain.setValueAtTime(0.4, now);
+                gain.gain.exponentialRampToValueAtTime(0.01, now + 0.08);
+
+                osc.connect(gain);
+                gain.connect(this.ctx.destination);
+
+                osc.start(now);
+                osc.stop(now + 0.09);
+            }
+
+            playCapture() {
+                if (this.muted) return;
+                this.init();
+                const now = this.ctx.currentTime;
+                const notes = [523.25, 659.25, 783.99, 1046.50];
+                notes.forEach((freq, idx) => {
+                    const osc = this.ctx.createOscillator();
+                    const gain = this.ctx.createGain();
+
+                    osc.type = 'triangle';
+                    osc.frequency.setValueAtTime(freq, now + idx * 0.05);
+
+                    gain.gain.setValueAtTime(0.3, now + idx * 0.05);
+                    gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.05 + 0.15);
+
+                    osc.connect(gain);
+                    gain.connect(this.ctx.destination);
+
+                    osc.start(now + idx * 0.05);
+                    osc.stop(now + idx * 0.05 + 0.16);
+                });
+            }
+
+            playAiTurn() {
+                if (this.muted) return;
+                this.init();
+                const now = this.ctx.currentTime;
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(440, now);
+                osc.frequency.exponentialRampToValueAtTime(880, now + 0.12);
+
+                gain.gain.setValueAtTime(0.15, now);
+                gain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+
+                osc.connect(gain);
+                gain.connect(this.ctx.destination);
+
+                osc.start(now);
+                osc.stop(now + 0.13);
+            }
+
+            playHint() {
+                if (this.muted) return;
+                this.init();
+                const now = this.ctx.currentTime;
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(880, now);
+                osc.frequency.exponentialRampToValueAtTime(1320, now + 0.2);
+
+                gain.gain.setValueAtTime(0.2, now);
+                gain.gain.exponentialRampToValueAtTime(0.01, now + 0.2);
+
+                osc.connect(gain);
+                gain.connect(this.ctx.destination);
+
+                osc.start(now);
+                osc.stop(now + 0.21);
+            }
+
+            playCoinFlip() {
+                if (this.muted) return;
+                this.init();
+                const now = this.ctx.currentTime;
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(700, now);
+                osc.frequency.exponentialRampToValueAtTime(1400, now + 0.25);
+
+                gain.gain.setValueAtTime(0.3, now);
+                gain.gain.exponentialRampToValueAtTime(0.01, now + 0.25);
+
+                osc.connect(gain);
+                gain.connect(this.ctx.destination);
+
+                osc.start(now);
+                osc.stop(now + 0.26);
+            }
+
+            playVictory() {
+                if (this.muted) return;
+                this.init();
+                const now = this.ctx.currentTime;
+                const melody = [
+                    { f: 523.25, d: 0.15, t: 0 },
+                    { f: 659.25, d: 0.15, t: 0.15 },
+                    { f: 783.99, d: 0.15, t: 0.30 },
+                    { f: 1046.50, d: 0.4, t: 0.45 }
+                ];
+                melody.forEach(note => {
+                    const osc = this.ctx.createOscillator();
+                    const gain = this.ctx.createGain();
+                    osc.type = 'triangle';
+                    osc.frequency.setValueAtTime(note.f, now + note.t);
+                    gain.gain.setValueAtTime(0.35, now + note.t);
+                    gain.gain.exponentialRampToValueAtTime(0.001, now + note.t + note.d);
+                    osc.connect(gain);
+                    gain.connect(this.ctx.destination);
+                    osc.start(now + note.t);
+                    osc.stop(now + note.t + note.d);
+                });
+            }
+
+            playDefeat() {
+                if (this.muted) return;
+                this.init();
+                const now = this.ctx.currentTime;
+                const melody = [
+                    { f: 400, d: 0.2, t: 0 },
+                    { f: 350, d: 0.2, t: 0.2 },
+                    { f: 300, d: 0.4, t: 0.4 }
+                ];
+                melody.forEach(note => {
+                    const osc = this.ctx.createOscillator();
+                    const gain = this.ctx.createGain();
+                    osc.type = 'sine';
+                    osc.frequency.setValueAtTime(note.f, now + note.t);
+                    gain.gain.setValueAtTime(0.25, now + note.t);
+                    gain.gain.exponentialRampToValueAtTime(0.001, now + note.t + note.d);
+                    osc.connect(gain);
+                    gain.connect(this.ctx.destination);
+                    osc.start(now + note.t);
+                    osc.stop(now + note.t + note.d);
+                });
+            }
+        }
+
+        const sound = new CuteAudioEngine();
+
+        function toggleSound() {
+            sound.muted = !sound.muted;
+            const icon = document.getElementById('icon-sound');
+            if (sound.muted) {
+                icon.className = 'fa-solid fa-volume-xmark text-slate-400';
+            } else {
+                icon.className = 'fa-solid fa-volume-high text-amber-200';
+                sound.playPop();
+            }
+        }
+
+        const BLACK = 1;
+        const WHITE = 2;
+        const EMPTY = 0;
+
+        let boardSize = 9;
+        let difficulty = 'easy';
+        let board = [];
+        let currentPlayer = BLACK;
+        let humanColor = BLACK;
+        let aiColor = WHITE;
+        let capturedByPlayer = 0;
+        let capturedByAi = 0;
+        let consecutivePasses = 0;
+        let historyStack = [];
+        let koBoardHash = null;
+        let lastMove = null;
+        let hintPoint = null;
+        let isAiThinking = false;
+        let isGameFinished = false;
+        let cachedTerritory = null;
+
+        const AI_AVATARS = {
+            easy: { name: '小貓 AI', avatar: '🐱' },
+            medium: { name: '靈狐 AI', avatar: '🦊' },
+            hard: { name: '神龍 AI', avatar: '🐲' }
+        };
+
+        function updateStatus(message) {
+            const statusElem = document.getElementById('game-status');
+            if (statusElem) {
+                statusElem.innerText = message;
+            }
+        }
+
+        function triggerCoinFlip(onComplete) {
+            const modal = document.getElementById('modal-coin');
+            const coin = document.getElementById('coin-element');
+            const resultText = document.getElementById('coin-result-text');
+            const btnClose = document.getElementById('btn-close-coin');
+
+            modal.classList.remove('hidden');
+            btnClose.classList.add('hidden');
+            resultText.innerText = '正在擲硬幣中...';
+            coin.classList.remove('animate-coin');
+            
+            // Force DOM reflow
+            void coin.offsetWidth;
+            coin.classList.add('animate-coin');
+            sound.playCoinFlip();
+
+            const isPlayerBlack = Math.random() < 0.5;
+
+            setTimeout(() => {
+                if (isPlayerBlack) {
+                    humanColor = BLACK;
+                    aiColor = WHITE;
+                    coin.innerText = '👑';
+                    resultText.innerText = '🎉 正面！玩家執黑（先手）';
+                } else {
+                    humanColor = WHITE;
+                    aiColor = BLACK;
+                    coin.innerText = '🤖';
+                    resultText.innerText = '🎲 反面！AI 執黑（先手）';
+                }
+                btnClose.classList.remove('hidden');
+                if (onComplete) onComplete();
+            }, 1250);
+        }
+
+        function closeCoinModal() {
+            document.getElementById('modal-coin').classList.add('hidden');
+            updateUI();
+            renderBoard();
+
+            // If AI goes first as Black
+            if (aiColor === BLACK && !isGameFinished && historyStack.length === 0) {
+                isAiThinking = true;
+                updateUI();
+                setTimeout(() => {
+                    executeAiTurn();
+                }, 600);
+            }
+        }
+
+        function getNeighbors(x, y, size = boardSize) {
+            const neighbors = [];
+            if (x > 0) neighbors.push({ x: x - 1, y });
+            if (x < size - 1) neighbors.push({ x: x + 1, y });
+            if (y > 0) neighbors.push({ x, y: y - 1 });
+            if (y < size - 1) neighbors.push({ x, y: y + 1 });
+            return neighbors;
+        }
+
+        function getGroupAndLiberties(currentBoard, startX, startY) {
+            const color = currentBoard[startY][startX];
+            if (color === EMPTY) return { group: [], liberties: new Set() };
+
+            const group = [];
+            const liberties = new Set();
+            const visited = Array.from({ length: boardSize }, () => Array(boardSize).fill(false));
+            const queue = [{ x: startX, y: startY }];
+            visited[startY][startX] = true;
+
+            while (queue.length > 0) {
+                const { x, y } = queue.shift();
+                group.push({ x, y });
+
+                for (const neighbor of getNeighbors(x, y)) {
+                    const nVal = currentBoard[neighbor.y][neighbor.x];
+                    if (nVal === EMPTY) {
+                        liberties.add(`${neighbor.x},${neighbor.y}`);
+                    } else if (nVal === color && !visited[neighbor.y][neighbor.x]) {
+                        visited[neighbor.y][neighbor.x] = true;
+                        queue.push(neighbor);
+                    }
+                }
+            }
+            return { group, liberties };
+        }
+
+        function getBoardHash(b) {
+            return b.map(row => row.join('')).join('');
+        }
+
+        function hasAnyLegalMove(currentBoard, color, currentKoHash) {
+            for (let y = 0; y < boardSize; y++) {
+                for (let x = 0; x < boardSize; x++) {
+                    if (currentBoard[y][x] === EMPTY) {
+                        const check = isValidMove(currentBoard, x, y, color, currentKoHash);
+                        if (check.valid) return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        function isValidMove(currentBoard, x, y, color, currentKoHash) {
+            if (currentBoard[y][x] !== EMPTY) {
+                return { valid: false, reason: '此位置已有棋子' };
+            }
+
+            const tempBoard = currentBoard.map(row => [...row]);
+            tempBoard[y][x] = color;
+
+            const opponentColor = color === BLACK ? WHITE : BLACK;
+            let capturedStones = [];
+
+            // Check if captures opponent stones
+            for (const neighbor of getNeighbors(x, y)) {
+                if (tempBoard[neighbor.y][neighbor.x] === opponentColor) {
+                    const { group, liberties } = getGroupAndLiberties(tempBoard, neighbor.x, neighbor.y);
+                    if (liberties.size === 0) {
+                        group.forEach(pt => {
+                            if (!capturedStones.some(s => s.x === pt.x && s.y === pt.y)) {
+                                capturedStones.push(pt);
+                            }
+                        });
+                    }
+                }
+            }
+
+            // Remove captured stones from temp board
+            capturedStones.forEach(pt => {
+                tempBoard[pt.y][pt.x] = EMPTY;
+            });
+
+            // Check suicide rule
+            const ownLiberties = getGroupAndLiberties(tempBoard, x, y).liberties;
+            if (ownLiberties.size === 0) {
+                return { valid: false, reason: '禁入點（自殺棋）' };
+            }
+
+            // Check Ko rule
+            const newHash = getBoardHash(tempBoard);
+            if (currentKoHash && newHash === currentKoHash) {
+                return { valid: false, reason: '劫爭規則限制（同形重複）' };
+            }
+
+            return {
+                valid: true,
+                capturedStones,
+                nextBoard: tempBoard,
+                newBoardHash: capturedStones.length === 1 ? getBoardHash(currentBoard) : null
+            };
+        }
+
+        function updateUI() {
+            document.getElementById('captured-by-player').innerText = capturedByPlayer;
+            document.getElementById('captured-by-ai').innerText = capturedByAi;
+
+            const cardPlayer = document.getElementById('card-player');
+            const cardAi = document.getElementById('card-ai');
+            const badgePlayer = document.getElementById('turn-badge-player');
+            const badgeAi = document.getElementById('turn-badge-ai');
+
+            // Update Stone Badge Indicators
+            const badgePlayerStone = document.getElementById('badge-player-stone');
+            const badgeAiStone = document.getElementById('badge-ai-stone');
+            const aiName = AI_AVATARS[difficulty].name;
+
+            if (humanColor === BLACK) {
+                badgePlayerStone.className = 'absolute -bottom-1 -right-1 w-5 h-5 rounded-full stone-black flex items-center justify-center text-[10px] text-white font-bold border border-amber-300';
+                badgePlayerStone.innerText = '黑';
+                document.getElementById('player-title').innerText = '玩家 (執黑先手)';
+
+                badgeAiStone.className = 'absolute -bottom-1 -right-1 w-5 h-5 rounded-full stone-white flex items-center justify-center text-[10px] text-slate-800 font-bold border border-slate-300';
+                badgeAiStone.innerText = '白';
+                document.getElementById('ai-title').innerText = `${aiName} (執白貼0.5)`;
+            } else {
+                badgePlayerStone.className = 'absolute -bottom-1 -right-1 w-5 h-5 rounded-full stone-white flex items-center justify-center text-[10px] text-slate-800 font-bold border border-slate-300';
+                badgePlayerStone.innerText = '白';
+                document.getElementById('player-title').innerText = '玩家 (執白貼0.5)';
+
+                badgeAiStone.className = 'absolute -bottom-1 -right-1 w-5 h-5 rounded-full stone-black flex items-center justify-center text-[10px] text-white font-bold border border-amber-300';
+                badgeAiStone.innerText = '黑';
+                document.getElementById('ai-title').innerText = `${aiName} (執黑先手)`;
+            }
+
+            if (isGameFinished) {
+                badgePlayer.classList.add('hidden');
+                badgeAi.classList.add('hidden');
+                cardPlayer.className = "bg-white p-3 rounded-2xl shadow-sm border-2 border-slate-200 flex items-center gap-3 transition-all opacity-80 relative overflow-hidden";
+                cardAi.className = "bg-white p-3 rounded-2xl shadow-sm border-2 border-slate-200 flex items-center gap-3 transition-all opacity-80 relative overflow-hidden";
+                return;
+            }
+
+            const isPlayerTurn = currentPlayer === humanColor;
+            const curColorText = currentPlayer === BLACK ? '黑棋' : '白棋';
+
+            if (isPlayerTurn) {
+                cardPlayer.className = "bg-white p-3 rounded-2xl shadow-md border-2 border-amber-500 ring-2 ring-amber-300 flex items-center gap-3 transition-all relative overflow-hidden scale-102";
+                cardAi.className = "bg-white p-3 rounded-2xl shadow-sm border-2 border-slate-200 flex items-center gap-3 transition-all opacity-75 relative overflow-hidden";
+                badgePlayer.classList.remove('hidden');
+                badgeAi.classList.add('hidden');
+                updateStatus(`輪到你落子（${curColorText}）`);
+            } else {
+                cardAi.className = "bg-white p-3 rounded-2xl shadow-md border-2 border-indigo-500 ring-2 ring-indigo-300 flex items-center gap-3 transition-all relative overflow-hidden scale-102";
+                cardPlayer.className = "bg-white p-3 rounded-2xl shadow-sm border-2 border-slate-200 flex items-center gap-3 transition-all opacity-75 relative overflow-hidden";
+                badgeAi.classList.remove('hidden');
+                badgePlayer.classList.add('hidden');
+                const thinkingText = difficulty === 'hard'
+                    ? `神龍 AI PUCT-RAVE 萬次推演與死活精算中（${curColorText}）...`
+                    : (difficulty === 'medium'
+                        ? `靈狐 AI 高速 MCTS 攻防計算中（${curColorText}）...`
+                        : `小貓 AI MCTS 佈局推演中（${curColorText}）...`);
+                updateStatus(thinkingText);
+            }
+        }
+
+        function initBoard(size, needCoinFlip = true) {
+            boardSize = size;
+            board = Array.from({ length: size }, () => Array(size).fill(EMPTY));
+            currentPlayer = BLACK;
+            capturedByPlayer = 0;
+            capturedByAi = 0;
+            consecutivePasses = 0;
+            historyStack = [];
+            koBoardHash = null;
+            lastMove = null;
+            hintPoint = null;
+            isAiThinking = false;
+            isGameFinished = false;
+            cachedTerritory = null;
+
+            if (needCoinFlip) {
+                triggerCoinFlip();
+            } else {
+                updateUI();
+                renderBoard();
+            }
+        }
+
+        function restartGame() {
+            initBoard(boardSize, true);
+        }
+
+        function setBoardSize(size) {
+            if (boardSize === size) return;
+            [9, 13].forEach(s => {
+                const btn = document.getElementById(`btn-size-${s}`);
+                if (btn) {
+                    btn.className = s === size ?
+                        'px-3 py-1 rounded-md text-xs font-bold transition-all bg-amber-500 text-amber-950 shadow' :
+                        'px-3 py-1 rounded-md text-xs font-bold transition-all text-amber-200 hover:text-white';
+                }
+            });
+            initBoard(size, true);
+        }
+
+        function setDifficulty(diff) {
+            difficulty = diff;
+            ['easy', 'medium', 'hard'].forEach(d => {
+                const btn = document.getElementById(`diff-${d}`);
+                if (btn) {
+                    btn.className = d === diff ?
+                        'px-2.5 py-1 rounded-lg font-bold bg-amber-500 text-white shadow-sm transition' :
+                        'px-2.5 py-1 rounded-lg font-bold bg-white text-slate-600 hover:bg-amber-200 transition';
+                }
+            });
+            const config = AI_AVATARS[diff];
+            document.getElementById('ai-avatar').innerText = config.avatar;
+            updateUI();
+            sound.playPop();
+        }
+
+        function makeMove(x, y) {
+            if (isGameFinished || isAiThinking) return;
+
+            const check = isValidMove(board, x, y, currentPlayer, koBoardHash);
+            if (!check.valid) {
+                updateStatus(`⚠️ 無法落子: ${check.reason}`);
+                return;
+            }
+
+            // Push state to undo history stack
+            historyStack.push({
+                board: board.map(row => [...row]),
+                currentPlayer,
+                capturedByPlayer,
+                capturedByAi,
+                koBoardHash,
+                lastMove,
+                consecutivePasses
+            });
+
+            // Update board
+            board = check.nextBoard;
+            koBoardHash = check.newBoardHash;
+            lastMove = { x, y, color: currentPlayer };
+            consecutivePasses = 0;
+            hintPoint = null;
+
+            // Update captured counts & play sounds
+            if (check.capturedStones.length > 0) {
+                if (currentPlayer === humanColor) {
+                    capturedByPlayer += check.capturedStones.length;
+                } else {
+                    capturedByAi += check.capturedStones.length;
+                }
+                sound.playCapture();
+            } else {
+                sound.playPop();
+            }
+
+            // Switch turn
+            currentPlayer = currentPlayer === BLACK ? WHITE : BLACK;
+            updateUI();
+            renderBoard();
+
+            // Check if current player has any legal moves left
+            if (!hasAnyLegalMove(board, currentPlayer, koBoardHash)) {
+                const noMoveName = currentPlayer === humanColor ? '玩家' : 'AI';
+                updateStatus(`⚠️ ${noMoveName} 已無合規落點，自動進行輸贏結算！`);
+                setTimeout(() => {
+                    finishGame('no_moves');
+                }, 600);
+                return;
+            }
+
+            // Trigger AI if it's AI's turn
+            if (currentPlayer === aiColor && !isGameFinished) {
+                isAiThinking = true;
+                updateUI();
+                const delay = 60;
+                setTimeout(() => {
+                    executeAiTurn();
+                }, delay);
+            }
+        }
+
+        function executeAiTurn() {
+            if (isGameFinished || currentPlayer !== aiColor) {
+                isAiThinking = false;
+                return;
+            }
+            const move = computeAiMove();
+            isAiThinking = false;
+
+            if (move && move.pass) {
+                passTurn();
+            } else if (move && move.x !== undefined && move.y !== undefined) {
+                makeMove(move.x, move.y);
+            } else {
+                passTurn();
+            }
+        }
+
+        // 判斷是否為「真眼」，避免 AI 自己填滿眼位導致整塊棋死掉
+        function isTrueEye(b, x, y, color) {
+            if (b[y][x] !== EMPTY) return false;
+            const neighbors = getNeighbors(x, y, boardSize);
+            for (const n of neighbors) {
+                if (b[n.y][n.x] !== color) return false;
+            }
+            const diagonals = [
+                { x: x - 1, y: y - 1 }, { x: x + 1, y: y - 1 },
+                { x: x - 1, y: y + 1 }, { x: x + 1, y: y + 1 }
+            ];
+            let offBoardCount = 0;
+            let enemyDiagCount = 0;
+            const opp = color === BLACK ? WHITE : BLACK;
+            for (const d of diagonals) {
+                if (d.x < 0 || d.x >= boardSize || d.y < 0 || d.y >= boardSize) {
+                    offBoardCount++;
+                } else if (b[d.y][d.x] === opp) {
+                    enemyDiagCount++;
+                }
+            }
+            if (offBoardCount > 0) return enemyDiagCount === 0;
+            return enemyDiagCount <= 1;
+        }
+
+        // 偵測「做眼 / 破眼」死活急所（敵方眼位中心或己方做兩眼關鍵點）
+        function detectEyeVitalBonus(b, x, y, color) {
+            const opp = color === BLACK ? WHITE : BLACK;
+            const neighbors = getNeighbors(x, y, boardSize);
+            let oppAdj = 0;
+            let ownAdj = 0;
+            let edgeAdj = 4 - neighbors.length;
+
+            for (const n of neighbors) {
+                if (b[n.y][n.x] === opp) oppAdj++;
+                else if (b[n.y][n.x] === color) ownAdj++;
+            }
+
+            let bonus = 0;
+            // 1. 破眼急所（點入對手即將形成的眼位中心）
+            if (oppAdj + edgeAdj >= 3 && ownAdj === 0) {
+                // 確認周邊敵棋是否正在做眼（氣數較緊時點眼威力極大）
+                let weakOppGroup = false;
+                for (const n of neighbors) {
+                    if (b[n.y][n.x] === opp) {
+                        const info = getGroupAndLiberties(b, n.x, n.y);
+                        if (info.liberties.size <= 3 && info.group.length >= 3) {
+                            weakOppGroup = true;
+                        }
+                    }
+                }
+                if (weakOppGroup) bonus += 42;
+                else bonus += 16;
+            }
+
+            // 2. 做眼急所（己方大龍氣緊，落子可分割出兩個眼位）
+            if (ownAdj >= 2) {
+                let endangeredOwnGroup = false;
+                for (const n of neighbors) {
+                    if (b[n.y][n.x] === color) {
+                        const info = getGroupAndLiberties(b, n.x, n.y);
+                        if (info.liberties.size <= 3 && info.group.length >= 4) {
+                            endangeredOwnGroup = true;
+                        }
+                    }
+                }
+                if (endangeredOwnGroup) {
+                    // 檢查落子後能否產生至少 2 個獨立空鄰點（雙眼雛形）
+                    let emptyAdj = 0;
+                    for (const n of neighbors) {
+                        if (b[n.y][n.x] === EMPTY) emptyAdj++;
+                    }
+                    if (emptyAdj >= 2) bonus += 38;
+                }
+            }
+
+            return bonus;
+        }
+
+        // 簡易征子（Ladder）追蹤驗證：判斷叫吃對方兩氣棋串後是否能一路征死
+        function checkLadderCapture(startBoard, x, y, attackerColor) {
+            const defenderColor = attackerColor === BLACK ? WHITE : BLACK;
+            let simBoard = startBoard.map(r => [...r]);
+            let targetPt = null;
+
+            for (const n of getNeighbors(x, y, boardSize)) {
+                if (simBoard[n.y][n.x] === defenderColor) {
+                    const info = getGroupAndLiberties(simBoard, n.x, n.y);
+                    if (info.liberties.size === 1) {
+                        targetPt = { x: n.x, y: n.y };
+                        break;
+                    }
+                }
+            }
+            if (!targetPt) return false;
+
+            // 最多追蹤 14 步征子路線
+            for (let step = 0; step < 14; step++) {
+                const defInfo = getGroupAndLiberties(simBoard, targetPt.x, targetPt.y);
+                if (defInfo.liberties.size === 0) return true;
+                if (defInfo.liberties.size >= 2) return false; // 逃出兩氣，征子失敗
+
+                // 防守方只能走唯一的一氣逃跑
+                const onlyLibStr = Array.from(defInfo.liberties)[0];
+                const [dx, dy] = onlyLibStr.split(',').map(Number);
+                const defCheck = isValidMove(simBoard, dx, dy, defenderColor, null);
+                if (!defCheck.valid) return true; // 逃跑即自殺，征子成功
+                simBoard = defCheck.nextBoard;
+
+                const afterDefInfo = getGroupAndLiberties(simBoard, targetPt.x, targetPt.y);
+                if (afterDefInfo.liberties.size >= 3) return false; // 逃出大空，征子失敗
+                if (afterDefInfo.liberties.size === 1) return true;
+
+                // 攻擊方選擇能把防守方逼向邊線或氣更少的那一氣繼續叫吃
+                const libs = Array.from(afterDefInfo.liberties).map(s => {
+                    const [lx, ly] = s.split(',').map(Number);
+                    return { x: lx, y: ly };
+                });
+
+                let bestAttackBoard = null;
+                for (const l of libs) {
+                    const atkCheck = isValidMove(simBoard, l.x, l.y, attackerColor, null);
+                    if (atkCheck.valid) {
+                        const ownLib = getGroupAndLiberties(atkCheck.nextBoard, l.x, l.y).liberties.size;
+                        if (ownLib >= 2) {
+                            bestAttackBoard = atkCheck.nextBoard;
+                            break;
+                        }
+                    }
+                }
+                if (!bestAttackBoard) return false; // 攻擊方氣不足被反打，引征失敗
+                simBoard = bestAttackBoard;
+            }
+            return false;
+        }
+
+        // 判斷是否處於己方已經完全穩固的厚勢腹地（避免無意義自填目數）
+        function isDeepFriendlyTerritory(b, x, y, color) {
+            const opp = color === BLACK ? WHITE : BLACK;
+            let friendlyScore = 0;
+            const radius = 2;
+            for (let dy = -radius; dy <= radius; dy++) {
+                for (let dx = -radius; dx <= radius; dx++) {
+                    if (dx === 0 && dy === 0) continue;
+                    const nx = x + dx;
+                    const ny = y + dy;
+                    if (nx < 0 || nx >= boardSize || ny < 0 || ny >= boardSize) {
+                        friendlyScore += 0.65;
+                    } else if (b[ny][nx] === opp) {
+                        return false;
+                    } else if (b[ny][nx] === color) {
+                        friendlyScore += 1;
+                    }
+                }
+            }
+            return friendlyScore >= 10.5;
+        }
+
+        // 段位級戰術啟發式評估函數（融合死活急所、征子驗證、棋形彈性與全域厚薄）
+        function evaluateMoveHeuristic(currentBoard, x, y, color, checkResult, addNoise = true) {
+            if (isTrueEye(currentBoard, x, y, color) && checkResult.capturedStones.length === 0) {
+                return -999;
+            }
+
+            if (checkResult.capturedStones.length === 0 && isDeepFriendlyTerritory(currentBoard, x, y, color)) {
+                return -220;
+            }
+
+            let score = 0;
+            const center = (boardSize - 1) / 2;
+            const distToEdgeX = Math.min(x, boardSize - 1 - x);
+            const distToEdgeY = Math.min(y, boardSize - 1 - y);
+            const minEdgeDist = Math.min(distToEdgeX, distToEdgeY);
+            const maxEdgeDist = Math.max(distToEdgeX, distToEdgeY);
+            const stoneCount = historyStack.length;
+
+            // 1. 佈局大局觀（金角銀邊草肚皮 + 掛角/締角感）
+            if (stoneCount < boardSize * 2.8) {
+                if ((minEdgeDist === 2 && maxEdgeDist === 3) || (minEdgeDist === 3 && maxEdgeDist === 3)) {
+                    score += 22;
+                } else if (minEdgeDist === 2 && maxEdgeDist === 2) {
+                    score += 17;
+                } else if (minEdgeDist === 2 || minEdgeDist === 3) {
+                    score += 13;
+                } else if (x === center && y === center && boardSize === 9) {
+                    score += 18;
+                } else if (minEdgeDist === 0) {
+                    score -= 24;
+                } else if (minEdgeDist === 1) {
+                    score -= 9;
+                }
+            } else {
+                if (minEdgeDist === 0) score -= 6;
+                else if (minEdgeDist === 2 || minEdgeDist === 3) score += 6;
+            }
+
+            // 2. 死活做眼 / 破眼急所加權
+            score += detectEyeVitalBonus(currentBoard, x, y, color);
+
+            // 3. 提子獎勵
+            if (checkResult.capturedStones && checkResult.capturedStones.length > 0) {
+                score += 36 + checkResult.capturedStones.length * 28;
+            }
+
+            const tempBoard = checkResult.nextBoard;
+            const ownGroupInfo = getGroupAndLiberties(tempBoard, x, y);
+            const ownLiberties = ownGroupInfo.liberties;
+
+            // 4. 氣數與愚形懲罰（避免無效自緊氣）
+            if (ownLiberties.size === 1) {
+                score -= 65;
+            } else if (ownLiberties.size === 2) {
+                score -= 7;
+            } else {
+                score += Math.min(ownLiberties.size, 8) * 3.5;
+            }
+
+            const opponentColor = color === BLACK ? WHITE : BLACK;
+            let friendlyNeighbors = 0;
+            let enemyNeighbors = 0;
+            let atariTargets = 0;
+            let triggeredAtari = false;
+
+            for (const n of getNeighbors(x, y, boardSize)) {
+                const cell = currentBoard[n.y][n.x];
+                if (cell === color) {
+                    friendlyNeighbors++;
+                    const oldGroup = getGroupAndLiberties(currentBoard, n.x, n.y);
+                    const newGroup = getGroupAndLiberties(tempBoard, n.x, n.y);
+                    if (oldGroup.liberties.size === 1 && newGroup.liberties.size >= 2) {
+                        score += 38 + oldGroup.group.length * 8;
+                    } else if (oldGroup.liberties.size === 2 && newGroup.liberties.size >= 4) {
+                        score += 14 + oldGroup.group.length * 2.5;
+                    }
+                } else if (cell === opponentColor) {
+                    enemyNeighbors++;
+                    const oppGroup = getGroupAndLiberties(tempBoard, n.x, n.y);
+                    if (oppGroup.liberties.size === 1) {
+                        atariTargets++;
+                        triggeredAtari = true;
+                        score += 24 + oppGroup.group.length * 7;
+                    } else if (oppGroup.liberties.size === 2) {
+                        score += 10 + oppGroup.group.length * 2.5;
+                    }
+                }
+            }
+
+            // 5. 征子驗證：如果叫吃對手且能征死對方，給予巨額獎勵
+            if (triggeredAtari && ownLiberties.size >= 2 && checkLadderCapture(tempBoard, x, y, color)) {
+                score += 48;
+            }
+
+            // 雙叫吃獎勵
+            if (atariTargets >= 2) {
+                score += 55;
+            }
+
+            // 6. 棋形聯絡與切斷（虎口、小尖、挖斷、跨斷）
+            const diagonals = [
+                { x: x - 1, y: y - 1 }, { x: x + 1, y: y - 1 },
+                { x: x - 1, y: y + 1 }, { x: x + 1, y: y + 1 }
+            ];
+            let friendlyDiags = 0;
+            let enemyDiags = 0;
+            for (const d of diagonals) {
+                if (d.x >= 0 && d.x < boardSize && d.y >= 0 && d.y < boardSize) {
+                    if (currentBoard[d.y][d.x] === color) friendlyDiags++;
+                    else if (currentBoard[d.y][d.x] === opponentColor) enemyDiags++;
+                }
+            }
+
+            if (friendlyNeighbors === 1 && friendlyDiags >= 1) score += 10;
+            if (enemyNeighbors >= 2 && friendlyNeighbors >= 1) score += 18;
+            else if (enemyNeighbors >= 2) score += 13;
+            if (friendlyNeighbors >= 2 && enemyDiags >= 1) score += 16;
+
+            // 7. 局部應對緊迫感
+            if (lastMove) {
+                const distToLast = Math.abs(x - lastMove.x) + Math.abs(y - lastMove.y);
+                if (distToLast === 1) score += 8;
+                else if (distToLast === 2) score += 6;
+            }
+
+            if (addNoise) score += Math.random() * 1.2;
+            return score;
+        }
+
+        function getLegalMovesList(b, color, koHash, pruneUselessEyes = true) {
+            const moves = [];
+            for (let y = 0; y < boardSize; y++) {
+                for (let x = 0; x < boardSize; x++) {
+                    if (b[y][x] === EMPTY) {
+                        const check = isValidMove(b, x, y, color, koHash);
+                        if (check.valid) {
+                            if (pruneUselessEyes && check.capturedStones.length === 0) {
+                                if (isTrueEye(b, x, y, color) || isDeepFriendlyTerritory(b, x, y, color)) {
+                                    continue;
+                                }
+                            }
+                            moves.push({ x, y, check });
+                        }
+                    }
+                }
+            }
+            return moves;
+        }
+
+        // ==========================================
+        // ⚡ 超高速一維扁平化棋盤引擎 (FastGoban) - 模擬速度提升 10 倍
+        // ==========================================
+        class FastGoban {
+            constructor(size) {
+                this.size = size;
+                this.N = size * size;
+                this.cells = new Uint8Array(this.N);
+                this.koIdx = -1;
+                // 預先計算所有格子的 4 鄰居索引表，徹底消除座標轉換開銷
+                this.adj = Array.from({ length: this.N }, (_, idx) => {
+                    const x = idx % size;
+                    const y = (idx / size) | 0;
+                    const list = [];
+                    if (x > 0) list.push(idx - 1);
+                    if (x < size - 1) list.push(idx + 1);
+                    if (y > 0) list.push(idx - size);
+                    if (y < size - 1) list.push(idx + size);
+                    return new Int16Array(list);
+                });
+                // 預先計算 4 對角鄰居索引表
+                this.diag = Array.from({ length: this.N }, (_, idx) => {
+                    const x = idx % size;
+                    const y = (idx / size) | 0;
+                    const list = [];
+                    if (x > 0 && y > 0) list.push(idx - size - 1);
+                    if (x < size - 1 && y > 0) list.push(idx - size + 1);
+                    if (x > 0 && y < size - 1) list.push(idx + size - 1);
+                    if (x < size - 1 && y < size - 1) list.push(idx + size + 1);
+                    return new Int16Array(list);
+                });
+                // 複用 BFS 緩衝區，做到 Zero-Allocation
+                this.vis = new Uint8Array(this.N);
+                this.libVis = new Uint8Array(this.N);
+                this.queue = new Int16Array(this.N);
+                this.groupBuf = new Int16Array(this.N);
+            }
+
+            loadFrom2D(board2D, koHash) {
+                for (let y = 0; y < this.size; y++) {
+                    for (let x = 0; x < this.size; x++) {
+                        this.cells[y * this.size + x] = board2D[y][x];
+                    }
+                }
+                this.koIdx = -1;
+                if (koHash) {
+                    // 找出與當前盤面僅差一子的劫點索引
+                    let diffIdx = -1;
+                    let diffCount = 0;
+                    for (let i = 0; i < this.N; i++) {
+                        const ch = koHash.charCodeAt(i) - 48;
+                        if (ch !== this.cells[i]) {
+                            diffCount++;
+                            diffIdx = i;
+                        }
+                    }
+                    if (diffCount === 1 && this.cells[diffIdx] === EMPTY) {
+                        this.koIdx = diffIdx;
+                    }
+                }
+            }
+
+            copyFrom(other) {
+                this.cells.set(other.cells);
+                this.koIdx = other.koIdx;
+            }
+
+            // 計算指定棋串的氣數（若超過 maxNeed 可提前中斷以極大化速度）
+            countLiberties(startIdx, maxNeed = 3) {
+                const color = this.cells[startIdx];
+                if (color === EMPTY) return 0;
+                this.vis.fill(0);
+                this.libVis.fill(0);
+                let head = 0, tail = 0;
+                this.queue[tail++] = startIdx;
+                this.vis[startIdx] = 1;
+                let libs = 0;
+
+                while (head < tail) {
+                    const cur = this.queue[head++];
+                    const neighbors = this.adj[cur];
+                    for (let i = 0; i < neighbors.length; i++) {
+                        const n = neighbors[i];
+                        const v = this.cells[n];
+                        if (v === EMPTY) {
+                            if (!this.libVis[n]) {
+                                this.libVis[n] = 1;
+                                libs++;
+                                if (libs >= maxNeed) return libs;
+                            }
+                        } else if (v === color && !this.vis[n]) {
+                            this.vis[n] = 1;
+                            this.queue[tail++] = n;
+                        }
+                    }
+                }
+                return libs;
+            }
+
+            // 移除無氣棋串並回傳提子數與最後被提單子位置
+            removeDeadGroup(startIdx) {
+                const color = this.cells[startIdx];
+                let head = 0, tail = 0;
+                this.groupBuf[tail++] = startIdx;
+                this.cells[startIdx] = EMPTY;
+
+                while (head < tail) {
+                    const cur = this.groupBuf[head++];
+                    const neighbors = this.adj[cur];
+                    for (let i = 0; i < neighbors.length; i++) {
+                        const n = neighbors[i];
+                        if (this.cells[n] === color) {
+                            this.cells[n] = EMPTY;
+                            this.groupBuf[tail++] = n;
+                        }
+                    }
+                }
+                return tail;
+            }
+
+            isTrueEyeFast(idx, color) {
+                if (this.cells[idx] !== EMPTY) return false;
+                const neighbors = this.adj[idx];
+                for (let i = 0; i < neighbors.length; i++) {
+                    if (this.cells[neighbors[i]] !== color) return false;
+                }
+                const diags = this.diag[idx];
+                const opp = color === BLACK ? WHITE : BLACK;
+                let enemyDiag = 0;
+                for (let i = 0; i < diags.length; i++) {
+                    if (this.cells[diags[i]] === opp) enemyDiag++;
+                }
+                if (diags.length < 4) return enemyDiag === 0;
+                return enemyDiag <= 1;
+            }
+
+            // 嘗試落子（成功則直接更新盤面並回傳提子數；非法回傳 -1）
+            playMove(idx, color) {
+                if (this.cells[idx] !== EMPTY || idx === this.koIdx) return -1;
+                const opp = color === BLACK ? WHITE : BLACK;
+                this.cells[idx] = color;
+
+                let capturedCount = 0;
+                let singleCapturedIdx = -1;
+                const neighbors = this.adj[idx];
+
+                for (let i = 0; i < neighbors.length; i++) {
+                    const n = neighbors[i];
+                    if (this.cells[n] === opp) {
+                        if (this.countLiberties(n, 1) === 0) {
+                            const removed = this.removeDeadGroup(n);
+                            capturedCount += removed;
+                            if (removed === 1) singleCapturedIdx = n;
+                        }
+                    }
+                }
+
+                // 自殺檢查
+                if (capturedCount === 0 && this.countLiberties(idx, 1) === 0) {
+                    this.cells[idx] = EMPTY;
+                    return -1;
+                }
+
+                // 劫爭點更新：僅提 1 子且落子本身只剩 1 氣（無其他友軍相連）
+                if (capturedCount === 1 && this.countLiberties(idx, 2) === 1) {
+                    let friendlyAdj = 0;
+                    for (let i = 0; i < neighbors.length; i++) {
+                        if (this.cells[neighbors[i]] === color) friendlyAdj++;
+                    }
+                    this.koIdx = friendlyAdj === 0 ? singleCapturedIdx : -1;
+                } else {
+                    this.koIdx = -1;
+                }
+
+                return capturedCount;
+            }
+
+            // 完整連通區域地盤計分（含貼目 0.5）
+            evaluateFinalWinner() {
+                let blackScore = 0;
+                let whiteScore = 0.5;
+                this.vis.fill(0);
+
+                for (let i = 0; i < this.N; i++) {
+                    const v = this.cells[i];
+                    if (v === BLACK) {
+                        blackScore++;
+                    } else if (v === WHITE) {
+                        whiteScore++;
+                    } else if (!this.vis[i]) {
+                        let head = 0, tail = 0;
+                        this.queue[tail++] = i;
+                        this.vis[i] = 1;
+                        let touchB = false;
+                        let touchW = false;
+
+                        while (head < tail) {
+                            const cur = this.queue[head++];
+                            const neighbors = this.adj[cur];
+                            for (let k = 0; k < neighbors.length; k++) {
+                                const n = neighbors[k];
+                                const nv = this.cells[n];
+                                if (nv === BLACK) touchB = true;
+                                else if (nv === WHITE) touchW = true;
+                                else if (!this.vis[n]) {
+                                    this.vis[n] = 1;
+                                    this.queue[tail++] = n;
+                                }
+                            }
+                        }
+
+                        if (touchB && !touchW) blackScore += tail;
+                        else if (touchW && !touchB) whiteScore += tail;
+                    }
+                }
+                return blackScore > whiteScore ? BLACK : WHITE;
+            }
+        }
+
+        // ==========================================
+        // 🐲 PUCT + RAVE 高速重度模擬 MCTS 引擎
+        // ==========================================
+        class FastMCTSNode {
+            constructor(playerToMove, moveIdx = -1, parent = null, priorProb = 0.05) {
+                this.playerToMove = playerToMove;
+                this.moveIdx = moveIdx;
+                this.parent = parent;
+                this.children = [];
+                this.untriedMoves = null; // 儲存 { idx, prior }
+                this.visits = 0;
+                this.wins = 0;
+                this.raveVisits = 0;
+                this.raveWins = 0;
+                this.priorProb = priorProb;
+            }
+
+            // PUCT + RAVE 混合選擇公式（AlphaGo 風格先驗機率導引 + RAVE 加速收斂）
+            selectBestChild(useRave = true) {
+                const cPuct = 1.35;
+                const raveEquiv = 160;
+                const sqrtParent = Math.sqrt(this.visits + 1);
+                let bestScore = -Infinity;
+                let bestChild = null;
+
+                for (let i = 0; i < this.children.length; i++) {
+                    const child = this.children[i];
+                    const mcWinRate = child.wins / (child.visits + 1e-6);
+                    let qValue = mcWinRate;
+
+                    if (useRave && child.raveVisits > 0) {
+                        const raveWinRate = child.raveWins / child.raveVisits;
+                        const beta = Math.sqrt(raveEquiv / (3 * this.visits + raveEquiv));
+                        qValue = (1 - beta) * mcWinRate + beta * raveWinRate;
+                    }
+
+                    const uValue = cPuct * child.priorProb * (sqrtParent / (1 + child.visits));
+                    const score = qValue + uValue;
+
+                    if (score > bestScore) {
+                        bestScore = score;
+                        bestChild = child;
+                    }
+                }
+                return bestChild;
+            }
+        }
+
+        // 使用 Softmax 將啟發式分數轉換為先驗機率分佈 (Policy Prior)
+        function buildPriorMovesForBoard(goban, color) {
+            const temp2D = Array.from({ length: goban.size }, (_, y) =>
+                Array.from({ length: goban.size }, (__, x) => goban.cells[y * goban.size + x])
+            );
+            const koHash = goban.koIdx >= 0
+                ? Array.from(goban.cells).map((v, idx) => (idx === goban.koIdx ? (color === BLACK ? WHITE : BLACK) : v)).join('')
+                : null;
+
+            const legal = getLegalMovesList(temp2D, color, koHash, true);
+            if (legal.length === 0) return [];
+
+            let maxH = -Infinity;
+            for (const m of legal) {
+                m.h = evaluateMoveHeuristic(temp2D, m.x, m.y, color, m.check, false);
+                if (m.h > maxH) maxH = m.h;
+            }
+            legal.sort((a, b) => b.h - a.h);
+
+            const maxBranch = goban.size === 13 ? 18 : 24;
+            const trimmed = legal.slice(0, maxBranch);
+
+            let sumExp = 0;
+            const temperature = 18.0;
+            for (const m of trimmed) {
+                m.exp = Math.exp(Math.max(-10, (m.h - maxH) / temperature));
+                sumExp += m.exp;
+            }
+            return trimmed.map(m => ({
+                idx: m.y * goban.size + m.x,
+                prior: m.exp / (sumExp || 1)
+            }));
+        }
+
+        // 零記憶體配置重度模擬 (Heavy Playout on FastGoban)
+        const playoutScratch = new FastGoban(13);
+        const amafBlackStamp = new Int32Array(169);
+        const amafWhiteStamp = new Int32Array(169);
+        let currentPlayoutId = 1;
+
+        function runFastPlayout(goban, startColor, trackAmaf) {
+            const size = goban.size;
+            const N = goban.N;
+            let turn = startColor;
+            let passes = 0;
+            let prevIdx = -1;
+            const maxSteps = size === 13 ? 105 : 75;
+            const stampId = ++currentPlayoutId;
+
+            for (let step = 0; step < maxSteps; step++) {
+                const opp = turn === BLACK ? WHITE : BLACK;
+                let chosenIdx = -1;
+                let bestScore = -Infinity;
+
+                // 1. 優先檢視上一手周圍 8 鄰居（局部戰鬥應對）
+                if (prevIdx >= 0) {
+                    const px = prevIdx % size;
+                    const py = (prevIdx / size) | 0;
+                    for (let dy = -1; dy <= 1; dy++) {
+                        const ny = py + dy;
+                        if (ny < 0 || ny >= size) continue;
+                        for (let dx = -1; dx <= 1; dx++) {
+                            if (dx === 0 && dy === 0) continue;
+                            const nx = px + dx;
+                            if (nx < 0 || nx >= size) continue;
+                            const cIdx = ny * size + nx;
+                            if (goban.cells[cIdx] !== EMPTY || cIdx === goban.koIdx) continue;
+                            if (goban.isTrueEyeFast(cIdx, turn)) continue;
+
+                            let s = 10 + Math.random() * 4;
+                            const adjs = goban.adj[cIdx];
+                            for (let k = 0; k < adjs.length; k++) {
+                                const n = adjs[k];
+                                const nv = goban.cells[n];
+                                if (nv === opp) {
+                                    const oLib = goban.countLiberties(n, 2);
+                                    if (oLib === 1) s += 34;
+                                    else if (oLib === 2) s += 14;
+                                } else if (nv === turn) {
+                                    const fLib = goban.countLiberties(n, 2);
+                                    if (fLib === 1) s += 26;
+                                }
+                            }
+                            if (s > bestScore) {
+                                bestScore = s;
+                                chosenIdx = cIdx;
+                            }
+                        }
+                    }
+                }
+
+                // 2. 若無高分局部急所，隨機抽樣 14 個空位進行戰術篩選
+                if (bestScore < 22) {
+                    for (let sample = 0; sample < 14; sample++) {
+                        const rIdx = (Math.random() * N) | 0;
+                        if (goban.cells[rIdx] !== EMPTY || rIdx === goban.koIdx) continue;
+                        if (goban.isTrueEyeFast(rIdx, turn)) continue;
+
+                        let s = Math.random() * 5;
+                        const adjs = goban.adj[rIdx];
+                        for (let k = 0; k < adjs.length; k++) {
+                            const n = adjs[k];
+                            const nv = goban.cells[n];
+                            if (nv === opp) {
+                                const oLib = goban.countLiberties(n, 2);
+                                if (oLib === 1) s += 30;
+                                else if (oLib === 2) s += 11;
+                            } else if (nv === turn) {
+                                const fLib = goban.countLiberties(n, 2);
+                                if (fLib === 1) s += 22;
+                            }
+                        }
+                        if (s > bestScore) {
+                            bestScore = s;
+                            chosenIdx = rIdx;
+                        }
+                    }
+                }
+
+                // 3. 嘗試落子（若選中點為自殺點，則線性掃描尋找合法非眼位）
+                let moved = false;
+                if (chosenIdx >= 0 && goban.playMove(chosenIdx, turn) >= 0) {
+                    moved = true;
+                } else {
+                    const offset = (Math.random() * N) | 0;
+                    for (let i = 0; i < N; i++) {
+                        const idx = (offset + i) % N;
+                        if (goban.cells[idx] === EMPTY && idx !== goban.koIdx && !goban.isTrueEyeFast(idx, turn)) {
+                            if (goban.playMove(idx, turn) >= 0) {
+                                chosenIdx = idx;
+                                moved = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+
+                if (moved) {
+                    prevIdx = chosenIdx;
+                    passes = 0;
+                    if (trackAmaf) {
+                        if (turn === BLACK) amafBlackStamp[chosenIdx] = stampId;
+                        else amafWhiteStamp[chosenIdx] = stampId;
+                    }
+                } else {
+                    passes++;
+                    prevIdx = -1;
+                    if (passes >= 2) break;
+                }
+                turn = opp;
+            }
+
+            return {
+                winner: goban.evaluateFinalWinner(),
+                stampId
+            };
+        }
+
+        function runFastMCTSSearch(rootBoard2D, rootColor, rootKoHash, timeBudgetMs = 1100, useRave = true) {
+            const rootGoban = new FastGoban(boardSize);
+            rootGoban.loadFrom2D(rootBoard2D, rootKoHash);
+
+            const root = new FastMCTSNode(rootColor);
+            root.untriedMoves = buildPriorMovesForBoard(rootGoban, rootColor);
+
+            if (root.untriedMoves.length === 0) return { pass: true };
+            // 若全盤僅剩唯一合法好點，直接瞬間落子
+            if (root.untriedMoves.length === 1) {
+                const onlyIdx = root.untriedMoves[0].idx;
+                return { x: onlyIdx % boardSize, y: (onlyIdx / boardSize) | 0 };
+            }
+
+            const simGoban = new FastGoban(boardSize);
+            const startTime = performance.now();
+            let iterations = 0;
+
+            while (performance.now() - startTime < timeBudgetMs) {
+                simGoban.copyFrom(rootGoban);
+                let node = root;
+
+                // 1. Selection (沿 PUCT-RAVE 樹向下推進並同步更新模擬棋盤)
+                while (node.untriedMoves !== null && node.untriedMoves.length === 0 && node.children.length > 0) {
+                    node = node.selectBestChild(useRave);
+                    simGoban.playMove(node.moveIdx, node.parent.playerToMove);
+                }
+
+                // 2. Expansion (延遲展開節點，僅在實際造訪時計算先驗機率)
+                if (node.untriedMoves === null) {
+                    node.untriedMoves = buildPriorMovesForBoard(simGoban, node.playerToMove);
+                }
+
+                if (node.untriedMoves.length > 0) {
+                    const m = node.untriedMoves.shift();
+                    simGoban.playMove(m.idx, node.playerToMove);
+                    const nextColor = node.playerToMove === BLACK ? WHITE : BLACK;
+                    const childNode = new FastMCTSNode(nextColor, m.idx, node, m.prior);
+                    node.children.push(childNode);
+                    node = childNode;
+                }
+
+                // 3. Simulation (高速重度模擬)
+                const { winner, stampId } = runFastPlayout(simGoban, node.playerToMove, useRave);
+
+                // 4. Backpropagation + RAVE Update
+                let tempNode = node;
+                while (tempNode !== null) {
+                    tempNode.visits++;
+                    if (tempNode.parent !== null) {
+                        const moverColor = tempNode.parent.playerToMove;
+                        const isWin = winner === moverColor ? 1 : 0;
+                        tempNode.wins += isWin;
+
+                        if (useRave) {
+                            const stampArr = moverColor === BLACK ? amafBlackStamp : amafWhiteStamp;
+                            const siblings = tempNode.parent.children;
+                            for (let s = 0; s < siblings.length; s++) {
+                                const sib = siblings[s];
+                                if (sib.moveIdx >= 0 && stampArr[sib.moveIdx] === stampId) {
+                                    sib.raveVisits++;
+                                    sib.raveWins += isWin;
+                                }
+                            }
+                        }
+                    }
+                    tempNode = tempNode.parent;
+                }
+                iterations++;
+            }
+
+            if (root.children.length === 0) return { pass: true };
+
+            let bestChild = root.children[0];
+            for (let i = 1; i < root.children.length; i++) {
+                if (root.children[i].visits > bestChild.visits) {
+                    bestChild = root.children[i];
+                }
+            }
+
+            const bestWinRate = bestChild.wins / (bestChild.visits || 1);
+            if (bestWinRate < 0.02 && iterations > 200 && historyStack.length > boardSize * boardSize * 0.78) {
+                return { pass: true };
+            }
+
+            return {
+                x: bestChild.moveIdx % boardSize,
+                y: (bestChild.moveIdx / boardSize) | 0
+            };
+        }
+
+        function computeAiMoveForColor(targetColor) {
+            const legalMoves = getLegalMovesList(board, targetColor, koBoardHash, true);
+            if (legalMoves.length === 0) return { pass: true };
+
+            // 🌱 輕鬆難度：升級為「高速 MCTS 蒙地卡羅樹搜尋引擎」（具備完整大局觀與基礎死活）
+            if (difficulty === 'easy') {
+                const timeBudget = boardSize === 13 ? 360 : 280;
+                return runFastMCTSSearch(board, targetColor, koBoardHash, timeBudget, false);
+            }
+
+            // 🦊 挑戰難度：升級為「PUCT + RAVE 高速重度模擬 MCTS」（段位級攻防與定石感）
+            if (difficulty === 'medium') {
+                const timeBudget = boardSize === 13 ? 750 : 580;
+                return runFastMCTSSearch(board, targetColor, koBoardHash, timeBudget, true);
+            }
+
+            // 🐲 宗師難度：最高強度「PUCT-RAVE 萬次級推演引擎 + 死活/破眼急所/征子精算」
+            const timeBudget = boardSize === 13 ? 1550 : 1250;
+            return runFastMCTSSearch(board, targetColor, koBoardHash, timeBudget, true);
+        }
+
+        function computeAiMove() {
+            return computeAiMoveForColor(aiColor);
+        }
+
+        function passTurn() {
+            if (isGameFinished) return;
+
+            historyStack.push({
+                board: board.map(row => [...row]),
+                currentPlayer,
+                capturedByPlayer,
+                capturedByAi,
+                koBoardHash,
+                lastMove,
+                consecutivePasses
+            });
+
+            consecutivePasses++;
+            sound.playPop();
+
+            const pName = currentPlayer === humanColor ? '玩家' : 'AI';
+            updateStatus(`${pName} 選擇停一手`);
+
+            if (consecutivePasses >= 2) {
+                finishGame('pass');
+                return;
+            }
+
+            currentPlayer = currentPlayer === BLACK ? WHITE : BLACK;
+            updateUI();
+
+            if (!hasAnyLegalMove(board, currentPlayer, koBoardHash)) {
+                const noMoveName = currentPlayer === humanColor ? '玩家' : 'AI';
+                updateStatus(`⚠️ ${noMoveName} 已無合規落點，自動進行輸贏結算！`);
+                setTimeout(() => {
+                    finishGame('no_moves');
+                }, 600);
+                return;
+            }
+
+            if (currentPlayer === aiColor && !isGameFinished) {
+                isAiThinking = true;
+                setTimeout(() => {
+                    executeAiTurn();
+                }, 400);
+            }
+        }
+
+        function undoMove() {
+            if (historyStack.length === 0 || isAiThinking) return;
+
+            // Undo back to human's turn if AI was previous
+            let lastState = historyStack.pop();
+            while (lastState && lastState.currentPlayer !== humanColor && historyStack.length > 0) {
+                lastState = historyStack.pop();
+            }
+
+            if (lastState) {
+                board = lastState.board;
+                currentPlayer = lastState.currentPlayer;
+                capturedByPlayer = lastState.capturedByPlayer;
+                capturedByAi = lastState.capturedByAi;
+                koBoardHash = lastState.koBoardHash;
+                lastMove = lastState.lastMove;
+                consecutivePasses = lastState.consecutivePasses;
+                isGameFinished = false;
+                cachedTerritory = null;
+                hintPoint = null;
+
+                sound.playPop();
+                updateUI();
+                renderBoard();
+                updateStatus('已悔棋至你的回合');
+            }
+        }
+
+        function getAIHint() {
+            if (isGameFinished || isAiThinking || currentPlayer !== humanColor) return;
+
+            updateStatus('💡 神龍導師正在執行 PUCT-RAVE 死活與大局精算...');
+            setTimeout(() => {
+                const bestMove = runFastMCTSSearch(board, humanColor, koBoardHash, 850, true);
+                if (bestMove && !bestMove.pass && bestMove.x !== undefined) {
+                    hintPoint = { x: bestMove.x, y: bestMove.y };
+                    sound.playHint();
+                    renderBoard();
+                    updateStatus(`💡 高手建議落子地點已閃爍標示`);
+                } else {
+                    updateStatus(`💡 目前局勢建議選擇「停一手」`);
+                }
+            }, 50);
+        }
+
+        function resignGame() {
+            if (isGameFinished) return;
+            isGameFinished = true;
+            sound.playDefeat();
+
+            const winnerRole = humanColor === BLACK ? 'AI (白棋)' : 'AI (黑棋)';
+
+            document.getElementById('modal-icon').innerText = '🏳️';
+            document.getElementById('modal-title').innerText = '玩家認輸';
+            document.getElementById('modal-subtitle').innerText = `${winnerRole} 中盤獲勝`;
+            document.getElementById('score-player-detail').innerText = '已認輸';
+            document.getElementById('score-ai-detail').innerText = '中盤勝';
+            document.getElementById('score-winner-text').innerText = `${winnerRole} 勝`;
+            document.getElementById('score-winner-text').className = 'text-indigo-600';
+
+            document.getElementById('modal-result').classList.remove('hidden');
+            updateUI();
+        }
+
+        function confirmRestart() {
+            restartGame();
+        }
+
+        function closeResultModal() {
+            document.getElementById('modal-result').classList.add('hidden');
+        }
+
+        function calculateTerritory(currentBoard) {
+            const visited = Array.from({ length: boardSize }, () => Array(boardSize).fill(false));
+            let blackTerritory = 0;
+            let whiteTerritory = 0;
+            const blackPoints = [];
+            const whitePoints = [];
+
+            for (let y = 0; y < boardSize; y++) {
+                for (let x = 0; x < boardSize; x++) {
+                    if (currentBoard[y][x] === EMPTY && !visited[y][x]) {
+                        const region = [];
+                        const queue = [{ x, y }];
+                        visited[y][x] = true;
+                        let touchesBlack = false;
+                        let touchesWhite = false;
+
+                        while (queue.length > 0) {
+                            const pt = queue.shift();
+                            region.push(pt);
+
+                            for (const n of getNeighbors(pt.x, pt.y, boardSize)) {
+                                const val = currentBoard[n.y][n.x];
+                                if (val === BLACK) touchesBlack = true;
+                                else if (val === WHITE) touchesWhite = true;
+                                else if (val === EMPTY && !visited[n.y][n.x]) {
+                                    visited[n.y][n.x] = true;
+                                    queue.push(n);
+                                }
+                            }
+                        }
+
+                        if (touchesBlack && !touchesWhite) {
+                            blackTerritory += region.length;
+                            blackPoints.push(...region);
+                        } else if (touchesWhite && !touchesBlack) {
+                            whiteTerritory += region.length;
+                            whitePoints.push(...region);
+                        }
+                    }
+                }
+            }
+
+            return {
+                blackTerritory,
+                whiteTerritory,
+                blackPoints,
+                whitePoints
+            };
+        }
+
+        function finishGame(reason) {
+            isGameFinished = true;
+            cachedTerritory = calculateTerritory(board);
+
+            const blackCaptures = humanColor === BLACK ? capturedByPlayer : capturedByAi;
+            const whiteCaptures = humanColor === WHITE ? capturedByPlayer : capturedByAi;
+
+            const blackTotal = cachedTerritory.blackTerritory + blackCaptures;
+            const whiteTotal = cachedTerritory.whiteTerritory + whiteCaptures + 0.5; // Komi
+
+            const isBlackWin = blackTotal > whiteTotal;
+            const winningColor = isBlackWin ? BLACK : WHITE;
+            const isPlayerWinner = winningColor === humanColor;
+
+            if (isPlayerWinner) sound.playVictory();
+            else sound.playDefeat();
+
+            document.getElementById('modal-icon').innerText = isPlayerWinner ? '🎉' : '🐱';
+            document.getElementById('modal-title').innerText = isPlayerWinner ? '恭喜獲得勝利！' : '再接再厲！';
+            
+            let subtitleText = '點目統計完成';
+            if (reason === 'pass') {
+                subtitleText = '雙方連續停一手，自動結算點目';
+            } else if (reason === 'no_moves') {
+                subtitleText = '一方已無可落子點，自動進行輸贏結算';
+            }
+            document.getElementById('modal-subtitle').innerText = subtitleText;
+
+            const playerTerritory = humanColor === BLACK ? cachedTerritory.blackTerritory : cachedTerritory.whiteTerritory;
+            const aiTerritory = aiColor === BLACK ? cachedTerritory.blackTerritory : cachedTerritory.whiteTerritory;
+
+            const playerKomiText = humanColor === WHITE ? ' + 貼0.5' : '';
+            const aiKomiText = aiColor === WHITE ? ' + 貼0.5' : '';
+
+            const playerTotal = humanColor === BLACK ? blackTotal : whiteTotal;
+            const aiTotal = aiColor === BLACK ? blackTotal : whiteTotal;
+
+            document.getElementById('score-player-detail').innerText = `${playerTerritory} 地 + ${capturedByPlayer} 提子${playerKomiText} = ${playerTotal} 目`;
+            document.getElementById('score-ai-detail').innerText = `${aiTerritory} 地 + ${capturedByAi} 提子${aiKomiText} = ${aiTotal} 目`;
+
+            const diffMargin = Math.abs(blackTotal - whiteTotal);
+            const winnerElem = document.getElementById('score-winner-text');
+            if (isPlayerWinner) {
+                winnerElem.innerText = `玩家勝 ${diffMargin} 目`;
+                winnerElem.className = 'text-amber-600 font-black';
+            } else {
+                winnerElem.innerText = `AI 勝 ${diffMargin} 目`;
+                winnerElem.className = 'text-indigo-600 font-black';
+            }
+
+            document.getElementById('modal-result').classList.remove('hidden');
+            updateUI();
+            renderBoard();
+        }
+
+        function getClosestIntersection(clientX, clientY) {
+            const svg = document.getElementById('goban-svg');
+            if (!svg) return null;
+            const rect = svg.getBoundingClientRect();
+            const touchX = clientX - rect.left;
+            const touchY = clientY - rect.top;
+
+            const padding = 28;
+            const containerWidth = rect.width || 360;
+            const cellSize = (containerWidth - padding * 2) / (boardSize - 1);
+
+            let nearestX = Math.round((touchX - padding) / cellSize);
+            let nearestY = Math.round((touchY - padding) / cellSize);
+
+            nearestX = Math.max(0, Math.min(boardSize - 1, nearestX));
+            nearestY = Math.max(0, Math.min(boardSize - 1, nearestY));
+
+            const gridX = padding + nearestX * cellSize;
+            const gridY = padding + nearestY * cellSize;
+            const dist = Math.hypot(touchX - gridX, touchY - gridY);
+
+            if (dist < cellSize * 0.85) {
+                return { x: nearestX, y: nearestY };
+            }
+            return null;
+        }
+
+        function renderBoard() {
+            const svg = document.getElementById('goban-svg');
+            if (!svg) return;
+            svg.innerHTML = '';
+
+            const size = boardSize;
+            const padding = size === 13 ? 20 : 26;
+            const containerWidth = svg.clientWidth || 360;
+            const cellSize = (containerWidth - padding * 2) / (size - 1);
+
+            // Draw Grid Lines
+            for (let i = 0; i < size; i++) {
+                const pos = padding + i * cellSize;
+
+                const hLine = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+                hLine.setAttribute('x1', padding);
+                hLine.setAttribute('y1', pos);
+                hLine.setAttribute('x2', padding + (size - 1) * cellSize);
+                hLine.setAttribute('y2', pos);
+                hLine.setAttribute('stroke', '#785226');
+                hLine.setAttribute('stroke-width', size === 13 ? '1.5' : '2');
+                svg.appendChild(hLine);
+
+                const vLine = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+                vLine.setAttribute('x1', pos);
+                vLine.setAttribute('y1', padding);
+                vLine.setAttribute('x2', pos);
+                vLine.setAttribute('y2', padding + (size - 1) * cellSize);
+                vLine.setAttribute('stroke', '#785226');
+                vLine.setAttribute('stroke-width', size === 13 ? '1.5' : '2');
+                svg.appendChild(vLine);
+            }
+
+            // Draw Star Points (Hoshi) for 9x9 & 13x13
+            let starPoints = [];
+            if (size === 9) {
+                starPoints = [
+                    { x: 4, y: 4 },
+                    { x: 2, y: 2 }, { x: 6, y: 2 },
+                    { x: 2, y: 6 }, { x: 6, y: 6 }
+                ];
+            } else if (size === 13) {
+                starPoints = [
+                    { x: 6, y: 6 },
+                    { x: 3, y: 3 }, { x: 9, y: 3 },
+                    { x: 3, y: 9 }, { x: 9, y: 9 },
+                    { x: 6, y: 3 }, { x: 6, y: 9 },
+                    { x: 3, y: 6 }, { x: 9, y: 6 }
+                ];
+            }
+
+            starPoints.forEach(pt => {
+                const cx = padding + pt.x * cellSize;
+                const cy = padding + pt.y * cellSize;
+                const circle = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+                circle.setAttribute('cx', cx);
+                circle.setAttribute('cy', cy);
+                circle.setAttribute('r', size === 13 ? '3' : '3.5');
+                circle.setAttribute('fill', '#593816');
+                svg.appendChild(circle);
+            });
+
+            // Draw Territory Markers if Game Finished
+            if (isGameFinished && cachedTerritory) {
+                cachedTerritory.blackPoints.forEach(pt => {
+                    const cx = padding + pt.x * cellSize;
+                    const cy = padding + pt.y * cellSize;
+                    const square = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+                    const sqSize = cellSize * 0.35;
+                    square.setAttribute('x', cx - sqSize / 2);
+                    square.setAttribute('y', cy - sqSize / 2);
+                    square.setAttribute('width', sqSize);
+                    square.setAttribute('height', sqSize);
+                    square.setAttribute('fill', '#1e293b');
+                    square.setAttribute('rx', '2');
+                    square.setAttribute('opacity', '0.85');
+                    svg.appendChild(square);
+                });
+
+                cachedTerritory.whitePoints.forEach(pt => {
+                    const cx = padding + pt.x * cellSize;
+                    const cy = padding + pt.y * cellSize;
+                    const square = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+                    const sqSize = cellSize * 0.35;
+                    square.setAttribute('x', cx - sqSize / 2);
+                    square.setAttribute('y', cy - sqSize / 2);
+                    square.setAttribute('width', sqSize);
+                    square.setAttribute('height', sqSize);
+                    square.setAttribute('fill', '#ffffff');
+                    square.setAttribute('stroke', '#64748b');
+                    square.setAttribute('stroke-width', '2');
+                    square.setAttribute('rx', '2');
+                    square.setAttribute('opacity', '0.9');
+                    svg.appendChild(square);
+                });
+            }
+
+            // Ghost Preview Element
+            const ghostStone = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+            ghostStone.setAttribute('id', 'hover-ghost');
+            ghostStone.setAttribute('r', (cellSize * 0.44).toString());
+            ghostStone.setAttribute('fill', humanColor === BLACK ? 'rgba(0, 0, 0, 0.35)' : 'rgba(255, 255, 255, 0.6)');
+            ghostStone.setAttribute('stroke', humanColor === BLACK ? '#000' : '#888');
+            ghostStone.setAttribute('stroke-dasharray', '3,3');
+            ghostStone.setAttribute('style', 'display: none; pointer-events: none;');
+            svg.appendChild(ghostStone);
+
+            // Draw Stones
+            for (let y = 0; y < size; y++) {
+                for (let x = 0; x < size; x++) {
+                    const cx = padding + x * cellSize;
+                    const cy = padding + y * cellSize;
+                    const stoneRadius = cellSize * 0.44;
+                    const stoneVal = board[y][x];
+
+                    if (stoneVal !== EMPTY) {
+                        const stoneGroup = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+
+                        const shadow = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+                        shadow.setAttribute('cx', cx + 2);
+                        shadow.setAttribute('cy', cy + 3);
+                        shadow.setAttribute('r', stoneRadius);
+                        shadow.setAttribute('fill', 'rgba(0,0,0,0.3)');
+                        stoneGroup.appendChild(shadow);
+
+                        const circle = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+                        circle.setAttribute('cx', cx);
+                        circle.setAttribute('cy', cy);
+                        circle.setAttribute('r', stoneRadius);
+                        circle.setAttribute('fill', stoneVal === BLACK ? 'url(#black-stone-grad)' : 'url(#white-stone-grad)');
+                        stoneGroup.appendChild(circle);
+
+                        if (lastMove && lastMove.x === x && lastMove.y === y && !isGameFinished) {
+                            const mark = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+                            mark.setAttribute('cx', cx);
+                            mark.setAttribute('cy', cy);
+                            mark.setAttribute('r', stoneRadius * 0.35);
+                            mark.setAttribute('fill', 'none');
+                            mark.setAttribute('stroke', stoneVal === BLACK ? '#fbbf24' : '#6366f1');
+                            mark.setAttribute('stroke-width', '3');
+                            stoneGroup.appendChild(mark);
+                        }
+
+                        svg.appendChild(stoneGroup);
+                    }
+
+                    if (hintPoint && hintPoint.x === x && hintPoint.y === y && !isGameFinished) {
+                        const hintRing = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+                        hintRing.setAttribute('cx', cx);
+                        hintRing.setAttribute('cy', cy);
+                        hintRing.setAttribute('r', stoneRadius * 0.5);
+                        hintRing.setAttribute('fill', '#22c55e');
+                        hintRing.setAttribute('opacity', '0.8');
+                        hintRing.setAttribute('class', 'animate-pulse');
+                        svg.appendChild(hintRing);
+                    }
+                }
+            }
+
+            // High-tolerance mouse & touch snapping event listeners
+            const updateGhostPosition = (e) => {
+                if (currentPlayer !== humanColor || isAiThinking || isGameFinished) {
+                    ghostStone.style.display = 'none';
+                    return;
+                }
+                const pt = getClosestIntersection(e.clientX, e.clientY);
+                if (pt && board[pt.y][pt.x] === EMPTY) {
+                    const cx = padding + pt.x * cellSize;
+                    const cy = padding + pt.y * cellSize;
+                    ghostStone.setAttribute('cx', cx.toString());
+                    ghostStone.setAttribute('cy', cy.toString());
+                    ghostStone.style.display = 'block';
+                } else {
+                    ghostStone.style.display = 'none';
+                }
+            };
+
+            svg.onmousemove = updateGhostPosition;
+            svg.onmouseleave = () => { ghostStone.style.display = 'none'; };
+
+            svg.onclick = (e) => {
+                if (currentPlayer === humanColor && !isAiThinking && !isGameFinished) {
+                    const pt = getClosestIntersection(e.clientX, e.clientY);
+                    if (pt) {
+                        makeMove(pt.x, pt.y);
+                    }
+                }
+            };
+
+            svg.ontouchstart = (e) => {
+                if (e.touches.length === 1 && currentPlayer === humanColor && !isAiThinking && !isGameFinished) {
+                    const touch = e.touches[0];
+                    const pt = getClosestIntersection(touch.clientX, touch.clientY);
+                    if (pt && board[pt.y][pt.x] === EMPTY) {
+                        e.preventDefault();
+                        makeMove(pt.x, pt.y);
+                    }
+                }
+            };
+
+            // Define Gradients in SVG Defs
+            const defs = document.createElementNS('http://www.w3.org/2000/svg', 'defs');
+            defs.innerHTML = `
+                <radialGradient id="black-stone-grad" cx="35%" cy="35%" r="65%">
+                    <stop offset="0%" stop-color="#666" />
+                    <stop offset="60%" stop-color="#1a1a1a" />
+                    <stop offset="100%" stop-color="#000" />
+                </radialGradient>
+                <radialGradient id="white-stone-grad" cx="35%" cy="35%" r="65%">
+                    <stop offset="0%" stop-color="#ffffff" />
+                    <stop offset="70%" stop-color="#e2e8f0" />
+                    <stop offset="100%" stop-color="#cbd5e1" />
+                </radialGradient>
+            `;
+            svg.appendChild(defs);
+        }
+
+        window.addEventListener('resize', () => {
+            renderBoard();
+        });
+
+        window.onload = function() {
+            initBoard(9, true);
+        };
+    </script>
+</body>
+</html>
